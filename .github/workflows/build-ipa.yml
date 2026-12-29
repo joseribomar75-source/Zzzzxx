@@ -1,0 +1,83 @@
+name: Gerar IPA 3105
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - name: Baixar repositorio
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Preparar projeto
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_ROOT="$RUNNER_TEMP/3105-source"
+          mkdir -p "$SOURCE_ROOT"
+          shopt -s nullglob
+          for archive in "$GITHUB_WORKSPACE"/*.zip; do
+            echo "Descompactando: $archive"
+            unzip -oq "$archive" -d "$SOURCE_ROOT"
+          done
+          PROJECT="$(find "$GITHUB_WORKSPACE" "$SOURCE_ROOT" -type d -name 'ThreeOneOSFive.xcodeproj' -print -quit 2>/dev/null || true)"
+          if [ -z "$PROJECT" ]; then
+            echo "ERRO: ThreeOneOSFive.xcodeproj nao encontrado"
+            find "$GITHUB_WORKSPACE" "$SOURCE_ROOT" -print | head -n 150
+            exit 1
+          fi
+          echo "Projeto encontrado: $PROJECT"
+          echo "PROJECT_PATH=$PROJECT" >> "$GITHUB_ENV"
+
+      - name: Compilar projeto 3105
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project "$PROJECT_PATH" \
+            -scheme 3105 \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM='' \
+            build
+
+      - name: Criar IPA sem assinatura
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/build/Build/Products/Release-iphoneos/3105.app"
+          if [ ! -x "$APP/3105" ]; then
+            echo "ERRO: aplicativo 3105.app nao foi gerado"
+            find "$RUNNER_TEMP/build" -name '*.app' -print
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/Payload" "$RUNNER_TEMP/3105.ipa"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          ditto "$APP" "$RUNNER_TEMP/Payload/3105.app"
+          cd "$RUNNER_TEMP"
+          zip -qry 3105.ipa Payload
+          unzip -tq 3105.ipa
+
+      - name: Disponibilizar IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3105-IPA
+          path: ${{ runner.temp }}/3105.ipa
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
